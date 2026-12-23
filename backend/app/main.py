@@ -115,6 +115,12 @@ app.include_router(vision_router, prefix="/api/v1")
 app.include_router(recipes_router, prefix="/api/v1")
 
 
+@app.get("/health", tags=["Health"])
+def render_health_check():
+    """Render health check. Does not require Gemini or a database query."""
+    return {"status": "ok"}
+
+
 @app.get("/", tags=["Health"])
 def health_check():
     return {

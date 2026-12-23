@@ -11,11 +11,14 @@
 import 'package:flutter/material.dart';
 
 /// HTTP base URL for the Freezer Penguin FastAPI backend.
-/// HTTP only — avoids local self-signed TLS certificate validation blocks.
-const String backendUrl = String.fromEnvironment(
+/// Prefer `--dart-define=API_BASE_URL=https://<render-host>/api/v1`.
+/// `FREEZER_PENGUIN_API_URL` remains supported for existing local builds.
+const String _apiBaseUrl = String.fromEnvironment('API_BASE_URL');
+const String _legacyApiUrl = String.fromEnvironment(
   'FREEZER_PENGUIN_API_URL',
   defaultValue: 'http://127.0.0.1:8000/api/v1',
 );
+const String backendUrl = _apiBaseUrl != '' ? _apiBaseUrl : _legacyApiUrl;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DESIGN TOKENS
