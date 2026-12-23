@@ -143,6 +143,13 @@ class DBStorageLocation(Base):
     __tablename__ = "storage_locations"
 
     location_id = Column(Integer, primary_key=True, autoincrement=True)
+    location_name = Column(String(50), nullable=True)
+    household_id = Column(
+        Integer,
+        ForeignKey("households.household_id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
 
 
 class DBUnit(Base):
@@ -155,6 +162,18 @@ class DBUnit(Base):
     __tablename__ = "Units"
 
     unit_id = Column(Integer, primary_key=True, autoincrement=True)
+    unit_name = Column(String(20), nullable=True)
+
+
+class DBWasteLog(Base):
+    """Append-only waste events used by the culinary greatest-hits query."""
+
+    __tablename__ = "waste_logs"
+
+    waste_id = Column(Integer, primary_key=True, autoincrement=True)
+    reason = Column(String(255), nullable=True)
+    date_discarded = Column(DateTime, nullable=True)
+    item_id = Column(Integer, ForeignKey("inventory_items.item_id"), nullable=False)
 
 
 class DBInventoryItem(Base):

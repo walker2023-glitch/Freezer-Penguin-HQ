@@ -22,6 +22,7 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
   bool _joining = false;
   bool _working = false;
   String? _error;
+  String? _inviteCode;
 
   @override
   void dispose() {
@@ -60,7 +61,25 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
         final body = jsonDecode(response.body) as Map<String, dynamic>;
         throw Exception(body['detail']?.toString() ?? 'Server returned ${response.statusCode}');
       }
-      if (mounted) widget.onComplete();
+      if (_joining) {
+        if (mounted) widget.onComplete();
+        return;
+      }
+      final created = jsonDecode(response.body) as Map<String, dynamic>;
+      final householdId = created['household_id'];
+      final invite = await http.post(
+        Uri.parse('$backendUrl/households/$householdId/invites'),
+        headers: auth.authHeaders(json: true),
+        body: jsonEncode({'expires_in_days': 7}),
+      );
+      if (invite.statusCode != 201) {
+        final body = jsonDecode(invite.body) as Map<String, dynamic>;
+        throw Exception(body['detail']?.toString() ?? 'Could not create an invite code.');
+      }
+      final inviteBody = jsonDecode(invite.body) as Map<String, dynamic>;
+      if (mounted) {
+        setState(() => _inviteCode = inviteBody['invite_code'] as String);
+      }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
@@ -117,6 +136,23 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
                     Text(_error!, style: const TextStyle(color: Colors.red)),
                   ],
                   const SizedBox(height: 20),
+                  if (_inviteCode != null) ...[
+                    const Text(
+                      'Share this invite code with your roommate:',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    SelectableText(
+                      _inviteCode!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: widget.onComplete,
+                      child: const Text('Continue to inventory'),
+                    ),
+                  ] else
                   FilledButton(
                     onPressed: _working ? null : _submit,
                     child: _working

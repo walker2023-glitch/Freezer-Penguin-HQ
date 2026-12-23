@@ -32,6 +32,7 @@ SKILL.md Guardrails enforced:
 import asyncio
 import json
 import logging
+import os
 import traceback
 from dataclasses import dataclass
 
@@ -73,11 +74,23 @@ GEMINI_SYSTEM_PROMPT: str = (
     "but set item_name to \"Unknown Food Item\"."
 )
 
-# Module-level client and generation config — created once at import time.
-# genai.Client() reads GEMINI_API_KEY from the environment automatically and
-# targets the v1beta gateway, which fully supports response_mime_type in
-# GenerateContentConfig. No http_options override is required.
-_client: genai.Client = genai.Client()
+# Client is created on the first vision request, not at import time, so the
+# API can boot when GEMINI_API_KEY is unset.
+_client: genai.Client | None = None
+
+
+def get_gemini_client() -> genai.Client:
+    """Return a Gemini client, or 503 when the API key is not configured."""
+    global _client
+    if not os.getenv("GEMINI_API_KEY"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Gemini Vision is not configured.",
+        )
+    if _client is None:
+        _client = genai.Client()
+    return _client
+
 
 _GENERATION_CONFIG = types.GenerateContentConfig(
     temperature=0.1,                       # Deterministic structured output
@@ -159,7 +172,7 @@ async def analyze_leftover_image(
     # ------------------------------------------------------------------
     try:
         response = await asyncio.wait_for(
-            _client.aio.models.generate_content(
+            get_gemini_client().aio.models.generate_content(
                 model=_GEMINI_MODEL_NAME,
                 contents=[GEMINI_SYSTEM_PROMPT, image_part],
                 config=_GENERATION_CONFIG,
