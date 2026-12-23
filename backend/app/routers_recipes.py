@@ -29,7 +29,9 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+
+from app.rate_limit import enforce_expensive_rate_limit
 from sqlalchemy.orm import Session
 
 from app.auth_tokens import get_current_user
@@ -96,6 +98,7 @@ def _resolve_ingredient_match(
 )
 async def get_recipe_suggestions(
     user_id: int,
+    request: Request,
     days_window: int = Query(
         default=3,
         ge=1,
@@ -106,6 +109,7 @@ async def get_recipe_suggestions(
     current_user: DBUser = Depends(get_current_user),
 ) -> RecipeSuggestionResponse:
     require_own_user_id(user_id, current_user)
+    enforce_expensive_rate_limit(request, current_user)
     logger.info(
         "Recipe suggestions request — user_id=%s days_window=%s",
         user_id,

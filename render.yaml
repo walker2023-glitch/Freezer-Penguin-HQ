@@ -1,0 +1,21 @@
+# Render Blueprint for the Freezer Penguin FastAPI backend.
+# Secrets are dashboard placeholders only. Do not put real values here.
+services:
+  - type: web
+    name: freezer-penguin-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_TOKEN_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SPOONACULAR_API_KEY
+        sync: false

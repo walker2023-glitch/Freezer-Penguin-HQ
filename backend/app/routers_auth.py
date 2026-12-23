@@ -22,7 +22,9 @@ SKILL.md compliance:
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+
+from app.rate_limit import enforce_auth_rate_limit
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
@@ -56,8 +58,10 @@ _pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
 )
 def register(
     payload: RegisterRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> RegisterResponse:
+    enforce_auth_rate_limit(request)
     logger.info("Registration request — email=%s", payload.email)
 
     existing = db.query(DBUser).filter(DBUser.email == payload.email).first()
@@ -116,8 +120,10 @@ def register(
 )
 def login(
     payload: LoginRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
+    enforce_auth_rate_limit(request)
     logger.info("Login attempt — email=%s", payload.email)
 
     user = db.query(DBUser).filter(DBUser.email == payload.email).first()

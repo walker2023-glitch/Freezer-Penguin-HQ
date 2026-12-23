@@ -33,10 +33,13 @@ SKILL.md Guardrails enforced:
 """
 
 import logging
+import os
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+
+from app.rate_limit import enforce_expensive_rate_limit
 from sqlalchemy.orm import Session
 
 from app.auth_tokens import get_current_user
@@ -58,8 +61,18 @@ _ACCEPTED_MIME_TYPES: frozenset[str] = frozenset({
     "image/png",
     "image/webp",
     "image/heic",
+    "image/heif",
 })
-_MAX_PAYLOAD_BYTES: int = 10_485_760  # 10 MB hard ceiling (FR-3)
+_DEFAULT_MAX_UPLOAD_BYTES: int = 5_242_880  # 5 MiB
+
+
+def max_upload_bytes() -> int:
+    raw = os.getenv("MAX_UPLOAD_BYTES")
+    if raw is None or raw.strip() == "":
+        return _DEFAULT_MAX_UPLOAD_BYTES
+    return max(1, int(raw))
+
+
 _UNKNOWN_PRODUCT_NAME: str = "Unknown Food Item"
 
 
@@ -78,12 +91,13 @@ _UNKNOWN_PRODUCT_NAME: str = "Unknown Food Item"
     },
 )
 async def scan_leftover(
+    request: Request,
     image: UploadFile = File(
         ...,
         description=(
             "Food container photograph. "
-            "Accepted MIME types: image/jpeg, image/png, image/webp, image/heic. "
-            "Maximum size: 10 MB."
+            "Accepted MIME types: image/jpeg, image/png, image/webp, image/heic, image/heif. "
+            "Maximum size is MAX_UPLOAD_BYTES (default 5 MiB)."
         ),
     ),
     current_user: DBUser = Depends(get_current_user),
@@ -91,11 +105,13 @@ async def scan_leftover(
     unit_id: int = Query(..., description="FK to Units.unit_id"),
     db: Session = Depends(get_db),
 ) -> LeftoverScanResponse:
+    enforce_expensive_rate_limit(request, current_user)
     # ------------------------------------------------------------------
     # Step 1: MIME type validation (FR-2)
     # Executed before reading any file bytes — zero I/O cost on rejection.
     # ------------------------------------------------------------------
-    content_type: Optional[str] = image.content_type
+    raw_content_type: Optional[str] = image.content_type
+    content_type = raw_content_type.split(";")[0].strip().lower() if raw_content_type else None
     if not content_type or content_type not in _ACCEPTED_MIME_TYPES:
         logger.warning(
             "Vision ingestion rejected — unsupported MIME type=%r current_user.user_id=%s",
@@ -106,7 +122,7 @@ async def scan_leftover(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail=(
                 "Unsupported image type. "
-                "Accepted: image/jpeg, image/png, image/webp, image/heic."
+                "Accepted: image/jpeg, image/png, image/webp, image/heic, image/heif."
             ),
         )
 
@@ -126,16 +142,18 @@ async def scan_leftover(
         payload_size,
     )
 
-    if payload_size > _MAX_PAYLOAD_BYTES:
+    upload_limit = max_upload_bytes()
+    if payload_size > upload_limit:
         logger.warning(
-            "Vision ingestion rejected — payload_bytes=%s exceeds 10 MB ceiling current_user.user_id=%s",
+            "Vision ingestion rejected — payload_bytes=%s exceeds %s byte ceiling current_user.user_id=%s",
             payload_size,
+            upload_limit,
             current_user.user_id,
         )
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=(
-                "Image payload exceeds the 10 MB limit. "
+                f"Image payload exceeds the {upload_limit} byte limit. "
                 "Please resize the image client-side before submitting."
             ),
         )
