@@ -8,6 +8,7 @@ void main() {
   testWidgets('App renders LoginScreen when unauthenticated',
       (WidgetTester tester) async {
     await tester.pumpWidget(const FreezerPenguinApp());
+    await tester.pump(const Duration(seconds: 14));
     // LoginScreen shows the app title — verify it appears.
     expect(find.text('Freezer Penguin'), findsWidgets);
   });

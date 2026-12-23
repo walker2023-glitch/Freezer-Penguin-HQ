@@ -6,15 +6,23 @@
 // between main.dart and screens/login_screen.dart.
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class AuthState extends ChangeNotifier {
-  // ── Initialisation state ──────────────────────────────────────────────────
-  // Starts true so LoadingScreen is shown at launch. LoadingScreen calls
-  // setReady() when its entrance animation completes, which flips this to
-  // false and causes Consumer<AuthState> to swap to LoginScreen / main nav.
-  bool _isInitializing = true;
+  AuthState() {
+    restoreSession();
+  }
 
-  // ── Authentication state ──────────────────────────────────────────────────
+  static const _storage = FlutterSecureStorage();
+  static const _tokenKey = 'fp_access_token';
+  static const _userKey = 'fp_user_id';
+  static const _emailKey = 'fp_email';
+
+  // Starts true so LoadingScreen is shown at launch. The splash stays up
+  // until the stored session has been read and the entrance animation ends.
+  bool _animationDone = false;
+  bool _sessionRestored = false;
+
   bool _isAuthenticated = false;
   bool _isOfflinePreview = false;
   bool _isKitchenPreview = false;
@@ -36,7 +44,7 @@ class AuthState extends ChangeNotifier {
     };
   }
 
-  bool get isInitializing => _isInitializing;
+  bool get isInitializing => !_animationDone || !_sessionRestored;
   bool get isAuthenticated => _isAuthenticated;
   bool get isOfflinePreview => _isOfflinePreview;
   bool get isKitchenPreview => _isKitchenPreview;
@@ -44,18 +52,37 @@ class AuthState extends ChangeNotifier {
   String? get email => _email;
 
   /// Called by [LoadingScreen] when its entrance animation finishes.
-  /// Clears the splash gate and hands control to the auth gate.
   void setReady() {
-    _isInitializing = false;
+    _animationDone = true;
     notifyListeners();
   }
 
+  /// Reload a saved session. Missing plugins in widget tests are treated as signed out.
+  Future<void> restoreSession() async {
+    try {
+      final token = await _storage.read(key: _tokenKey);
+      final userId = await _storage.read(key: _userKey);
+      final email = await _storage.read(key: _emailKey);
+      if (token != null && token.isNotEmpty && userId != null && email != null) {
+        _isAuthenticated = true;
+        _token = token;
+        _userId = int.tryParse(userId);
+        _email = email;
+      }
+    } catch (_) {
+      // Secure storage is unavailable in some test hosts.
+    } finally {
+      _sessionRestored = true;
+      notifyListeners();
+    }
+  }
+
   /// Sets auth session after a successful /auth/login response.
-  void login({
+  Future<void> login({
     required int userId,
     required String email,
-    required String token, // retained in signature for future JWT storage
-  }) {
+    required String token,
+  }) async {
     _isAuthenticated = true;
     _isOfflinePreview = false;
     _isKitchenPreview = false;
@@ -63,10 +90,16 @@ class AuthState extends ChangeNotifier {
     _email = email;
     _token = token;
     notifyListeners();
+    try {
+      await _storage.write(key: _tokenKey, value: token);
+      await _storage.write(key: _userKey, value: userId.toString());
+      await _storage.write(key: _emailKey, value: email);
+    } catch (_) {
+      // Persistence failure should not block the in-memory session.
+    }
   }
 
   /// Skip the API and open the current (classic) app with mock data.
-  /// Remove this path before a store build.
   void enterOfflinePreview() {
     _isAuthenticated = true;
     _isOfflinePreview = true;
@@ -78,7 +111,6 @@ class AuthState extends ChangeNotifier {
   }
 
   /// Skip the API and open the Kitchen redesign prototype.
-  /// Does not replace the classic offline preview.
   void enterKitchenPreview() {
     _isAuthenticated = true;
     _isOfflinePreview = true;
@@ -89,8 +121,8 @@ class AuthState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Clears all session data — called from the Settings sheet Sign Out button.
-  void logout() {
+  /// Clears the in-memory session and the stored token.
+  Future<void> logout() async {
     _isAuthenticated = false;
     _isOfflinePreview = false;
     _isKitchenPreview = false;
@@ -98,5 +130,12 @@ class AuthState extends ChangeNotifier {
     _email = null;
     _token = null;
     notifyListeners();
+    try {
+      await _storage.delete(key: _tokenKey);
+      await _storage.delete(key: _userKey);
+      await _storage.delete(key: _emailKey);
+    } catch (_) {
+      // Sign-out still clears memory if storage is unavailable.
+    }
   }
 }

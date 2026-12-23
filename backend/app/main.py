@@ -44,18 +44,8 @@ from app.routers_recipes import router as recipes_router  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Startup guard: validate GEMINI_API_KEY is present in the environment.
-# genai.Client() in services_gemini_vision.py reads this variable directly —
-# if it is absent the client raises an error when it first processes a request.
-# Checking here gives a clean fail-fast RuntimeError at server boot instead.
-# ---------------------------------------------------------------------------
-if not os.getenv("GEMINI_API_KEY"):
-    raise RuntimeError(
-        "GEMINI_API_KEY environment variable is missing. "
-        "Add it to backend/.env before starting the server."
-    )
-
+# Gemini is optional at boot. The vision route returns 503 when the key is
+# absent, so Render can start with only DATABASE_URL and AUTH_TOKEN_SECRET.
 if not os.getenv("AUTH_TOKEN_SECRET"):
     raise RuntimeError(
         "AUTH_TOKEN_SECRET environment variable is missing. "

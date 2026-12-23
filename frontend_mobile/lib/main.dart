@@ -535,6 +535,54 @@ class _SettingsSheet extends StatelessWidget {
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
+              onPressed: () async {
+                final auth = context.read<AuthState>();
+                try {
+                  final me = await http.get(
+                    Uri.parse('$backendUrl/me'),
+                    headers: auth.authHeaders(),
+                  );
+                  final households = (jsonDecode(me.body) as Map<String, dynamic>)['households'] as List<dynamic>;
+                  if (households.isEmpty) {
+                    throw Exception('Create a household before inviting a roommate.');
+                  }
+                  final householdId = (households.first as Map<String, dynamic>)['household_id'];
+                  final invite = await http.post(
+                    Uri.parse('$backendUrl/households/$householdId/invites'),
+                    headers: auth.authHeaders(json: true),
+                    body: jsonEncode({'expires_in_days': 7}),
+                  );
+                  if (invite.statusCode != 201) {
+                    throw Exception('Could not create an invite code.');
+                  }
+                  final code = (jsonDecode(invite.body) as Map<String, dynamic>)['invite_code'];
+                  if (!context.mounted) return;
+                  await showDialog<void>(
+                    context: context,
+                    builder: (dialogContext) => AlertDialog(
+                      title: const Text('Roommate invite code'),
+                      content: SelectableText(code.toString()),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(dialogContext).pop(),
+                          child: const Text('Close'),
+                        ),
+                      ],
+                    ),
+                  );
+                } catch (error) {
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+                }
+              },
+              icon: const Icon(Icons.group_add, size: 18),
+              label: const Text('Invite a roommate'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
               onPressed: () {
                 Navigator.of(context).pop();
                 context.read<AuthState>().logout();
@@ -1114,6 +1162,29 @@ class _IntakePortalViewState extends State<IntakePortalView> {
     );
   }
 
+  Future<Map<String, dynamic>> _loadHouseholdDefaults() async {
+    final response = await http
+        .get(
+          Uri.parse('$backendUrl/households/defaults'),
+          headers: context.read<AuthState>().authHeaders(),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw Exception('Could not load household storage defaults.');
+    }
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  Future<int> _defaultLocationId() async {
+    final defaults = await _loadHouseholdDefaults();
+    return defaults['location_id'] as int;
+  }
+
+  Future<int> _defaultUnitId() async {
+    final defaults = await _loadHouseholdDefaults();
+    return defaults['unit_id'] as int;
+  }
+
   Future<void> _submitBarcode() async {
     final upc = _upcController.text.trim();
     if (upc.isEmpty) {
@@ -1127,7 +1198,7 @@ class _IntakePortalViewState extends State<IntakePortalView> {
     setState(() => _isLoading = true);
     try {
       final response = await http
-          .post(Uri.parse('$backendUrl/inventory/barcode/$upc?location_id=1&unit_id=1'), headers: context.read<AuthState>().authHeaders())
+          .post(Uri.parse('$backendUrl/inventory/barcode/$upc?location_id=${await _defaultLocationId()}&unit_id=${await _defaultUnitId()}'), headers: context.read<AuthState>().authHeaders())
           .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 201) {
@@ -1163,7 +1234,7 @@ class _IntakePortalViewState extends State<IntakePortalView> {
     try {
       final request = http.MultipartRequest(
         'POST',
-        Uri.parse('$backendUrl/inventory/scan-leftover?location_id=1&unit_id=1'),
+        Uri.parse('$backendUrl/inventory/scan-leftover?location_id=${await _defaultLocationId()}&unit_id=${await _defaultUnitId()}'),
       );
       request.headers.addAll(context.read<AuthState>().authHeaders());
       request.files.add(await http.MultipartFile.fromPath('image', image.path));
@@ -1202,6 +1273,7 @@ class _IntakePortalViewState extends State<IntakePortalView> {
     }
     setState(() => _isLoading = true);
     try {
+      final defaults = await _loadHouseholdDefaults();
       final response = await http
           .post(
             Uri.parse('$backendUrl/inventory/'),
@@ -1210,8 +1282,8 @@ class _IntakePortalViewState extends State<IntakePortalView> {
               'product_name': name,
               'quantity': quantity,
               'expiration_date': expiry,
-              'location_id': 1,
-              'unit_id': 1,
+              'location_id': defaults['location_id'],
+              'unit_id': defaults['unit_id'],
             }),
           )
           .timeout(const Duration(seconds: 15));

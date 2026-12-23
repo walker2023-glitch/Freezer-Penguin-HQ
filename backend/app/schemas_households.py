@@ -37,3 +37,11 @@ class MeResponse(BaseModel):
     user_id: int
     email: str
     households: list[HouseholdResponse]
+
+
+class HouseholdDefaultsResponse(BaseModel):
+    household_id: int
+    location_id: int
+    location_name: str
+    unit_id: int
+    unit_name: str

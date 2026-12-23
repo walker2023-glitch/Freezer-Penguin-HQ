@@ -56,8 +56,16 @@ class _PantryInsightsScreenState extends State<PantryInsightsScreen> {
     if (context.read<AuthState>().isOfflinePreview) {
       return mockPantryInsights();
     }
+    final auth = context.read<AuthState>();
+    final userId = auth.userId;
+    if (userId == null) {
+      throw Exception('Sign in before loading pantry insights.');
+    }
     final response = await http
-        .get(Uri.parse('$backendUrl/analytics/pantry-insights?user_id=1'))
+        .get(
+          Uri.parse('$backendUrl/analytics/pantry-insights?user_id=$userId'),
+          headers: auth.authHeaders(),
+        )
         .timeout(const Duration(seconds: 12));
     if (response.statusCode == 200) {
       return jsonDecode(response.body) as Map<String, dynamic>;

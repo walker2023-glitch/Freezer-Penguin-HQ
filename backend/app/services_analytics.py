@@ -44,9 +44,23 @@ def _coerce_int(value: Any, default: int = 0) -> int:
 def _format_expiration(value: Any) -> str:
     if value is None:
         return ""
-    if isinstance(value, (date, datetime)):
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
         return value.isoformat()
-    return str(value)
+    return str(value)[:10]
+
+
+def _as_date(value: Any) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def _days_until(value: Any) -> int:
+    return (_as_date(value) - date.today()).days
 
 
 # ---------------------------------------------------------------------------
@@ -71,16 +85,23 @@ async def get_days_until_expiry(db: Session, user_id: int) -> list[dict[str, Any
         _sql = text(
             """
             SELECT ii.item_id,
-                   COALESCE(bm.product_name, CONCAT('Item #', ii.item_id)) AS product_name,
-                   DATEDIFF(ii.expiration_date, CURDATE()) AS days_until_expiry
+                   COALESCE(ii.product_name, bm.product_name, 'Item #' || CAST(ii.item_id AS VARCHAR)) AS product_name,
+                   ii.expiration_date
             FROM   inventory_items ii
             LEFT JOIN barcode_master bm ON ii.UPC = bm.UPC
             WHERE  ii.user_id = :user_id
-            ORDER  BY days_until_expiry ASC
+            ORDER  BY ii.expiration_date ASC
             """
         )
         rows = db.execute(_sql, {"user_id": user_id}).mappings().all()
-        payload = _mapping_rows(rows)
+        payload = [
+            {
+                "item_id": row["item_id"],
+                "product_name": row["product_name"],
+                "days_until_expiry": _days_until(row["expiration_date"]),
+            }
+            for row in rows
+        ]
         logger.info(
             "services_analytics.get_days_until_expiry: returned %s rows user_id=%s",
             len(payload),
@@ -119,26 +140,33 @@ async def get_ready_to_cook_recipes(db: Session, user_id: int) -> list[dict[str,
             """
             SELECT DISTINCT
                    r.title AS recipe_title,
-                   DATEDIFF(ii.expiration_date, CURDATE()) AS days_left_for_key_ingredient,
-                   COALESCE(bm.product_name, ri.ingredient_name) AS key_ingredient
+                   ii.expiration_date,
+                   COALESCE(ii.product_name, bm.product_name, ri.ingredient_name) AS key_ingredient
             FROM   inventory_items ii
             INNER JOIN barcode_master bm ON ii.UPC = bm.UPC
             INNER JOIN recipe_ingredients ri
                     ON ri.recipe_id IS NOT NULL
                    AND (
                         ri.item_id = ii.item_id
-                        OR LOWER(bm.product_name) LIKE CONCAT('%', LOWER(ri.ingredient_name), '%')
-                        OR LOWER(ri.ingredient_name) LIKE CONCAT('%', LOWER(bm.product_name), '%')
+                        OR LOWER(bm.product_name) LIKE '%' || LOWER(ri.ingredient_name) || '%'
+                        OR LOWER(ri.ingredient_name) LIKE '%' || LOWER(bm.product_name) || '%'
                    )
             INNER JOIN recipes r ON r.recipe_id = ri.recipe_id
             WHERE  ii.user_id = :user_id
               AND  (ii.is_consumed IS NULL OR ii.is_consumed = 0)
-            ORDER  BY days_left_for_key_ingredient ASC
+            ORDER  BY ii.expiration_date ASC
             LIMIT  20
             """
         )
         rows = db.execute(_sql, {"user_id": user_id}).mappings().all()
-        payload = _mapping_rows(rows)
+        payload = [
+            {
+                "recipe_title": row["recipe_title"],
+                "days_left_for_key_ingredient": _days_until(row["expiration_date"]),
+                "key_ingredient": row["key_ingredient"],
+            }
+            for row in rows
+        ]
         logger.info(
             "services_analytics.get_ready_to_cook_recipes: returned %s rows user_id=%s",
             len(payload),
@@ -175,25 +203,27 @@ async def get_pantry_health_breakdown(db: Session, user_id: int) -> dict[str, An
     try:
         _sql = text(
             """
-            SELECT
-                SUM(CASE WHEN DATEDIFF(expiration_date, CURDATE()) >= 7 THEN 1 ELSE 0 END) AS safe,
-                SUM(CASE WHEN DATEDIFF(expiration_date, CURDATE()) BETWEEN 1 AND 6 THEN 1 ELSE 0 END) AS use_soon,
-                SUM(CASE WHEN DATEDIFF(expiration_date, CURDATE()) < 1 THEN 1 ELSE 0 END) AS expired,
-                COUNT(*) AS total
+            SELECT expiration_date
             FROM inventory_items
             WHERE user_id = :user_id
               AND (is_consumed IS NULL OR is_consumed = 0)
             """
         )
-        row = db.execute(_sql, {"user_id": user_id}).mappings().first()
-        if not row:
-            return {"safe": 0, "use_soon": 0, "expired": 0, "total": 0}
-
+        rows = db.execute(_sql, {"user_id": user_id}).mappings().all()
+        safe = use_soon = expired = 0
+        for row in rows:
+            days = _days_until(row["expiration_date"])
+            if days >= 7:
+                safe += 1
+            elif days >= 1:
+                use_soon += 1
+            else:
+                expired += 1
         payload = {
-            "safe": _coerce_int(row["safe"]),
-            "use_soon": _coerce_int(row["use_soon"]),
-            "expired": _coerce_int(row["expired"]),
-            "total": _coerce_int(row["total"]),
+            "safe": safe,
+            "use_soon": use_soon,
+            "expired": expired,
+            "total": len(rows),
         }
         logger.info(
             "services_analytics.get_pantry_health_breakdown: total=%s user_id=%s",
@@ -246,8 +276,8 @@ async def get_missing_ingredients_planner(db: Session, user_id: int) -> list[dic
                             FROM   barcode_master bm
                             WHERE  bm.UPC = ii.UPC
                               AND  (
-                                    LOWER(bm.product_name) LIKE CONCAT('%', LOWER(ri.ingredient_name), '%')
-                                 OR LOWER(ri.ingredient_name) LIKE CONCAT('%', LOWER(bm.product_name), '%')
+                                    LOWER(bm.product_name) LIKE '%' || LOWER(ri.ingredient_name) || '%'
+                                 OR LOWER(ri.ingredient_name) LIKE '%' || LOWER(bm.product_name) || '%'
                               )
                         )
                   )
@@ -294,12 +324,11 @@ async def get_storage_zone_counts(db: Session, user_id: int) -> list[dict[str, A
     try:
         _sql = text(
             """
-            SELECT sl.location_name AS zone_name,
+            SELECT COALESCE(sl.location_name, 'Location ' || CAST(ii.location_id AS VARCHAR)) AS zone_name,
                    COUNT(ii.item_id) AS item_count
             FROM   inventory_items ii
-            INNER JOIN storage_locations sl
+            LEFT JOIN storage_locations sl
                     ON ii.location_id = sl.location_id
-                   AND sl.user_id = ii.user_id
             WHERE  ii.user_id = :user_id
               AND  (ii.is_consumed IS NULL OR ii.is_consumed = 0)
             GROUP  BY ii.location_id, sl.location_name
@@ -352,34 +381,35 @@ async def get_high_priority_subquery_alert(db: Session, user_id: int) -> dict[st
     try:
         _sql = text(
             """
-            SELECT COALESCE(bm.product_name, CONCAT('Item #', ii.item_id)) AS product_name,
-                   DATE_FORMAT(ii.expiration_date, '%Y-%m-%d') AS expiration_date,
-                   DATEDIFF(ii.expiration_date, CURDATE()) AS days_remaining
+            SELECT COALESCE(ii.product_name, bm.product_name, 'Item #' || CAST(ii.item_id AS VARCHAR)) AS product_name,
+                   ii.expiration_date
             FROM   inventory_items ii
             LEFT JOIN barcode_master bm ON ii.UPC = bm.UPC
             WHERE  ii.user_id = :user_id
               AND  (ii.is_consumed IS NULL OR ii.is_consumed = 0)
-              AND  DATEDIFF(ii.expiration_date, CURDATE()) <= :threshold_days
+              AND  ii.expiration_date <= :cutoff_date
               AND  ii.expiration_date = (
                        SELECT MIN(i2.expiration_date)
                        FROM   inventory_items i2
                        WHERE  i2.user_id = :user_id
                          AND  (i2.is_consumed IS NULL OR i2.is_consumed = 0)
-                         AND  DATEDIFF(i2.expiration_date, CURDATE()) <= :threshold_days
+                         AND  i2.expiration_date <= :cutoff_date
                    )
-            ORDER  BY days_remaining ASC
+            ORDER  BY ii.expiration_date ASC
             """
         )
+        cutoff = date.today().toordinal() + threshold_days
+        cutoff_date = date.fromordinal(cutoff)
         rows = db.execute(
             _sql,
-            {"user_id": user_id, "threshold_days": threshold_days},
+            {"user_id": user_id, "cutoff_date": cutoff_date.isoformat()},
         ).mappings().all()
 
         expiring_items = [
             {
                 "product_name": row["product_name"],
                 "expiration_date": _format_expiration(row["expiration_date"]),
-                "days_remaining": _coerce_int(row["days_remaining"]),
+                "days_remaining": _days_until(row["expiration_date"]),
             }
             for row in rows
         ]
@@ -427,16 +457,20 @@ async def get_culinary_greatest_hits(db: Session, user_id: int) -> list[dict[str
             """
             SELECT product_name,
                    times_consumed,
-                   item_rank AS `rank`
+                   item_rank AS rank
             FROM (
-                SELECT COALESCE(bm.product_name, CONCAT('Item #', ii.item_id)) AS product_name,
+                SELECT COALESCE(
+                           ii.product_name,
+                           bm.product_name,
+                           'Item #' || CAST(ii.item_id AS VARCHAR)
+                       ) AS product_name,
                        COUNT(*) AS times_consumed,
                        RANK() OVER (ORDER BY COUNT(*) DESC) AS item_rank
                 FROM   waste_logs wl
                 INNER JOIN inventory_items ii ON wl.item_id = ii.item_id
                 LEFT JOIN barcode_master bm ON ii.UPC = bm.UPC
                 WHERE  ii.user_id = :user_id
-                GROUP BY ii.item_id, COALESCE(bm.product_name, CONCAT('Item #', ii.item_id))
+                GROUP BY ii.item_id, ii.product_name, bm.product_name
             ) ranked_hits
             ORDER BY item_rank ASC, times_consumed DESC
             LIMIT 10

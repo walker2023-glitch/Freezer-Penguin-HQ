@@ -13,6 +13,7 @@ to return a non-200 HTTP status. The caller always gets a usable response.
 import asyncio
 import json
 import logging
+import os
 import traceback
 from google import genai
 from google.genai import types
@@ -34,7 +35,18 @@ _RANKING_TIMEOUT_SECONDS = 20.0
 # v1beta gateway by default, which fully supports response_mime_type in
 # GenerateContentConfig. No http_options override is required.
 # ---------------------------------------------------------------------------
-_client: genai.Client = genai.Client()
+_client: genai.Client | None = None
+
+
+def _ranking_client() -> genai.Client | None:
+    """Create the Gemini client only when a key is configured."""
+    global _client
+    if not os.getenv("GEMINI_API_KEY"):
+        return None
+    if _client is None:
+        _client = genai.Client()
+    return _client
+
 
 _RANKING_GENERATION_CONFIG = types.GenerateContentConfig(
     temperature=0.2,
@@ -135,9 +147,14 @@ async def rank_recipes(
         len(top_candidates),
     )
 
+    client = _ranking_client()
+    if client is None:
+        logger.warning("Gemini ranking skipped — GEMINI_API_KEY is not configured.")
+        return [], False
+
     try:
         response = await asyncio.wait_for(
-            _client.aio.models.generate_content(
+            client.aio.models.generate_content(
                 model=_RANKING_MODEL_NAME,
                 contents=[prompt],
                 config=_RANKING_GENERATION_CONFIG,

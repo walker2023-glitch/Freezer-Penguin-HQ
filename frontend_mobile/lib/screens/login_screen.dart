@@ -100,7 +100,7 @@ class _LoginScreenState extends State<LoginScreen> {
         }
       } else {
         if (response.statusCode == 200) {
-          context.read<AuthState>().login(
+          await context.read<AuthState>().login(
                 userId: body['user_id'] as int,
                 email: body['email'] as String,
                 token: body['access_token'] as String,
