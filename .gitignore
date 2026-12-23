@@ -3,3 +3,5 @@ venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+test_ci.db
+backend/alembic_placeholder.db

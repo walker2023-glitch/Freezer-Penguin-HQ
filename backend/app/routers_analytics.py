@@ -23,7 +23,10 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from app.auth_tokens import get_current_user
 from app.database import get_db
+from app.household_access import require_own_user_id
+from app.models import DBUser
 from app.schemas_analytics import (
     ExpiryFunctionItem,
     HighPriorityAlertResponse,
@@ -61,7 +64,9 @@ async def get_days_until_expiry_endpoint(
         description="Target user ID — bind as :user_id inside your Week 6 SQL",
     ),
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user),
 ) -> list[ExpiryFunctionItem]:
+    require_own_user_id(user_id, current_user)
     logger.info(
         "routers_analytics.get_days_until_expiry_endpoint: user_id=%s",
         user_id,
@@ -103,7 +108,9 @@ async def get_ready_to_cook_recipes_endpoint(
         description="Target user ID — bind as :user_id inside your Week 7 SQL",
     ),
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user),
 ) -> list[ReadyToCookCard]:
+    require_own_user_id(user_id, current_user)
     logger.info(
         "routers_analytics.get_ready_to_cook_recipes_endpoint: user_id=%s",
         user_id,
@@ -145,7 +152,9 @@ async def get_pantry_health_breakdown_endpoint(
         description="Target user ID — bind as :user_id inside your Week 8 SQL",
     ),
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user),
 ) -> PantryHealthResponse:
+    require_own_user_id(user_id, current_user)
     logger.info(
         "routers_analytics.get_pantry_health_breakdown_endpoint: user_id=%s",
         user_id,
@@ -187,7 +196,9 @@ async def get_missing_ingredients_planner_endpoint(
         description="Target user ID — bind as :user_id inside your Week 9 SQL",
     ),
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user),
 ) -> list[MissingIngredient]:
+    require_own_user_id(user_id, current_user)
     logger.info(
         "routers_analytics.get_missing_ingredients_planner_endpoint: user_id=%s",
         user_id,
@@ -229,7 +240,9 @@ async def get_storage_zone_counts_endpoint(
         description="Target user ID — bind as :user_id inside your Week 10 SQL",
     ),
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user),
 ) -> list[StorageZoneCount]:
+    require_own_user_id(user_id, current_user)
     logger.info(
         "routers_analytics.get_storage_zone_counts_endpoint: user_id=%s",
         user_id,
@@ -271,7 +284,9 @@ async def get_high_priority_subquery_alert_endpoint(
         description="Target user ID — bind as :user_id inside your Week 11 SQL",
     ),
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user),
 ) -> HighPriorityAlertResponse:
+    require_own_user_id(user_id, current_user)
     logger.info(
         "routers_analytics.get_high_priority_subquery_alert_endpoint: user_id=%s",
         user_id,
@@ -313,7 +328,9 @@ async def get_culinary_greatest_hits_endpoint(
         description="Target user ID — bind as :user_id inside your Week 12 SQL",
     ),
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user),
 ) -> list[LeaderboardEntry]:
+    require_own_user_id(user_id, current_user)
     logger.info(
         "routers_analytics.get_culinary_greatest_hits_endpoint: user_id=%s",
         user_id,
@@ -358,7 +375,9 @@ async def get_pantry_insights(
         description="Target user ID (must exist in Users table)",
     ),
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user),
 ) -> PantryInsightsResponse:
+    require_own_user_id(user_id, current_user)
     logger.info(
         "routers_analytics.get_pantry_insights: "
         "Received pantry-insights request for user_id=%s",

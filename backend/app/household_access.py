@@ -19,6 +19,15 @@ def hash_invite_code(code: str) -> str:
     return hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
+def require_own_user_id(requested_user_id: int, current_user: DBUser) -> None:
+    """Reject a caller who asks for another account's analytics or recipes."""
+    if requested_user_id != current_user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot access another user's data.",
+        )
+
+
 def require_active_membership(
     household_id: int,
     user_id: int,

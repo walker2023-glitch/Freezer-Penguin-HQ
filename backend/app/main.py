@@ -84,19 +84,31 @@ app = FastAPI(
     version="2.0.0",
 )
 
+
+def cors_allow_origins() -> list[str]:
+    """Browser origins allowed to call the API.
+
+    CORS_ORIGINS is a comma-separated allowlist. An empty or unset value
+    falls back to local Flutter/web dev origins. A wildcard is never used.
+    """
+    raw = os.getenv("CORS_ORIGINS", "").strip()
+    if not raw:
+        return ["http://localhost:3000", "http://localhost:8080"]
+    origins = [part.strip() for part in raw.split(",") if part.strip() and part.strip() != "*"]
+    return origins or ["http://localhost:3000", "http://localhost:8080"]
+
+
 # ---------------------------------------------------------------------------
 # CORS middleware
 # Mounted immediately after app creation and before any router so the
 # preflight OPTIONS response is handled at the middleware layer.
 #
-# NOTE: allow_origins=["*"] and allow_credentials=True cannot be combined —
-# the CORS spec forbids it and browsers will block such responses regardless
-# of server config. Credentials must travel via Authorization header tokens.
-# Replace the wildcard with explicit origins when moving to production.
+# Credentials travel in the Authorization header, not cookies, so
+# allow_credentials stays False. Origins come from CORS_ORIGINS.
 # ---------------------------------------------------------------------------
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_allow_origins(),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

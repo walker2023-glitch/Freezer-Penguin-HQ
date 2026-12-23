@@ -32,8 +32,10 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from app.auth_tokens import get_current_user
 from app.database import get_db
-from app.models import DBBarcodeMaster, DBInventoryItem, DBRecipe, DBRecipeIngredient
+from app.household_access import require_own_user_id
+from app.models import DBBarcodeMaster, DBInventoryItem, DBRecipe, DBRecipeIngredient, DBUser
 from app.schemas_recipes import (
     ExpiringItemSummary,
     RecipeIngredientSchema,
@@ -101,7 +103,9 @@ async def get_recipe_suggestions(
         description="Expiration lookahead window in days (1–14). Default: 3.",
     ),
     db: Session = Depends(get_db),
+    current_user: DBUser = Depends(get_current_user),
 ) -> RecipeSuggestionResponse:
+    require_own_user_id(user_id, current_user)
     logger.info(
         "Recipe suggestions request — user_id=%s days_window=%s",
         user_id,
