@@ -41,6 +41,8 @@ from app.routers_inventory import router as inventory_router  # noqa: E402
 from app.routers_households import router as households_router  # noqa: E402
 from app.routers_vision_ingestion import router as vision_router  # noqa: E402
 from app.routers_recipes import router as recipes_router  # noqa: E402
+from app.routers_huddle import router as huddle_router  # noqa: E402
+from app.routers_calendar import router as calendar_router  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +115,8 @@ app.include_router(households_router, prefix="/api/v1")
 app.include_router(inventory_router, prefix="/api/v1")
 app.include_router(vision_router, prefix="/api/v1")
 app.include_router(recipes_router, prefix="/api/v1")
+app.include_router(huddle_router, prefix="/api/v1")
+app.include_router(calendar_router, prefix="/api/v1")
 
 
 @app.get("/health", tags=["Health"])

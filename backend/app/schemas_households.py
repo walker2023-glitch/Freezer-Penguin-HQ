@@ -1,6 +1,8 @@
 """Household API schemas."""
 
 from datetime import datetime
+from typing import Optional
+
 from pydantic import BaseModel, Field
 
 
@@ -40,7 +42,7 @@ class MeResponse(BaseModel):
 
 
 class HouseholdDefaultsResponse(BaseModel):
-    household_id: int
+    household_id: Optional[int] = None
     location_id: int
     location_name: str
     unit_id: int

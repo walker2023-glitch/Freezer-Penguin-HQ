@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session
 
 from app.auth_tokens import get_current_user
 from app.database import get_db
+from app.household_access import InventoryScope, get_inventory_scope
 from app.models import DBAIAuditLog, DBInventoryItem, DBUser
 from app.schemas import LeftoverScanResponse
 from app.services_gemini_vision import (
@@ -101,6 +102,7 @@ async def scan_leftover(
         ),
     ),
     current_user: DBUser = Depends(get_current_user),
+    scope: InventoryScope = Depends(get_inventory_scope),
     location_id: int = Query(..., description="FK to storage_locations.location_id"),
     unit_id: int = Query(..., description="FK to Units.unit_id"),
     db: Session = Depends(get_db),
@@ -217,11 +219,14 @@ async def scan_leftover(
     # ------------------------------------------------------------------
     new_item = DBInventoryItem(
         user_id=current_user.user_id,
+        household_id=scope.household_id,
+        product_name=final_product_name,
         quantity=1,
         expiration_date=expiration_date,
         UPC=None,           # GR-1: hardcoded NULL — image_scan items have no barcode
         location_id=location_id,
         unit_id=unit_id,
+        is_consumed=False,
     )
 
     try:

@@ -139,6 +139,9 @@ class DBStorageLocation(Base):
 
     Declared so SQLAlchemy's relationship mapper can resolve the FK defined on
     inventory_items.location_id → storage_locations.location_id.
+
+    household_id is set for shared household zones. user_id is set for a solo
+    user's personal Kitchen default. Both stay nullable so existing rows remain valid.
     """
     __tablename__ = "storage_locations"
 
@@ -147,6 +150,12 @@ class DBStorageLocation(Base):
     household_id = Column(
         Integer,
         ForeignKey("households.household_id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    user_id = Column(
+        Integer,
+        ForeignKey("Users.user_id", ondelete="CASCADE"),
         nullable=True,
         index=True,
     )
@@ -317,3 +326,62 @@ class DBAIAuditLog(Base):
     input_prompt = Column(Text, nullable=False)
     raw_output = Column(Text, nullable=False)
     accuracy_coefficient = Column(Numeric(precision=5, scale=4), nullable=True)
+
+
+class DBHuddlePost(Base):
+    """Persisted community post for the Huddle feed."""
+
+    __tablename__ = "huddle_posts"
+
+    post_id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("Users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    household_id = Column(
+        Integer,
+        ForeignKey("households.household_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, index=True)
+
+
+class DBCalendarEntry(Base):
+    """Meal or grocery plan row for a solo user or shared household.
+
+    Future AI planning and Google/Apple Calendar sync can fill source,
+    suggestion_id, calendar_provider, and external_event_id without a
+    schema rewrite.
+    """
+
+    __tablename__ = "calendar_entries"
+
+    entry_id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("Users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    household_id = Column(
+        Integer,
+        ForeignKey("households.household_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    entry_kind = Column(String(20), nullable=False, index=True)  # meal | grocery
+    title = Column(String(255), nullable=False)
+    notes = Column(Text, nullable=True)
+    planned_date = Column(Date, nullable=False, index=True)
+    meal_slot = Column(String(20), nullable=True)  # breakfast | lunch | dinner | snack
+    grocery_items = Column(Text, nullable=True)
+    source = Column(String(20), nullable=False, default="manual")  # manual | ai
+    suggestion_id = Column(String(64), nullable=True)
+    calendar_provider = Column(String(20), nullable=True)  # google | apple
+    external_event_id = Column(String(255), nullable=True)
+    created_at = Column(DateTime, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
