@@ -8,17 +8,20 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import 'config.dart';                      // backendUrl + AppColors
-import 'offline/mock_data.dart';
+import 'screens/barcode_scanner_screen.dart';
 import 'screens/consume_screen.dart';          // Phase 5 — Consume / Feast / Rations tab
+import 'screens/huddle_screen.dart';
 import 'screens/loading_screen.dart';
-import 'screens/household_setup_screen.dart';          // Phase 4 — animated splash/loading screen
 import 'screens/login_screen.dart';            // Feature 2.0 — LoginScreen
 import 'preview/kitchen_preview_shell.dart';   // Separate Kitchen redesign preview
 import 'screens/pantry_insights_screen.dart';  // Phase 6 — SQL analytics dashboard
 import 'state/app_settings.dart';        // Phase 5 — AppTheme/AppLocale/AppSettings
 import 'state/auth_state.dart';          // Feature 2.0 — AuthState ChangeNotifier
+import 'state/inventory_store.dart';
 import 'widgets/bento_card.dart';        // Phase 5 — extracted shared card widget
 import 'widgets/cold_storage_filter.dart';
+import 'widgets/household_settings.dart';
+import 'widgets/planning_calendar.dart';
 
 // AppTheme / AppLocale / AppLocaleExtension / AppSettings
 // ↳ moved to lib/state/app_settings.dart (Phase 5)
@@ -40,6 +43,7 @@ class FreezerPenguinApp extends StatelessWidget {
       providers: [
         ChangeNotifierProvider(create: (_) => AppSettings()),
         ChangeNotifierProvider(create: (_) => AuthState()),
+        ChangeNotifierProvider(create: (_) => InventoryStore()),
       ],
       child: Consumer<AppSettings>(
         builder: (_, settings, __) => MaterialApp(
@@ -79,7 +83,7 @@ class FreezerPenguinApp extends StatelessWidget {
                   : auth.isAuthenticated
                       ? (auth.isKitchenPreview
                           ? const KitchenPreviewShell(key: ValueKey('kitchen'))
-                          : const HouseholdGate(key: ValueKey('household-gate')))
+                          : const MainNavigationScreen(key: ValueKey('app')))
                       : const LoginScreen(key: ValueKey('login')),
             ),
           ),
@@ -91,88 +95,6 @@ class FreezerPenguinApp extends StatelessWidget {
 
 // AppColors — moved to lib/config.dart (shared with login_screen.dart)
 
-
-class HouseholdGate extends StatefulWidget {
-  const HouseholdGate({super.key});
-
-  @override
-  State<HouseholdGate> createState() => _HouseholdGateState();
-}
-
-class _HouseholdGateState extends State<HouseholdGate> {
-  bool _loading = true;
-  bool _hasHousehold = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadHousehold();
-  }
-
-  Future<void> _loadHousehold() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final auth = context.read<AuthState>();
-      final response = await http
-          .get(
-            Uri.parse('$backendUrl/me'),
-            headers: auth.authHeaders(),
-          )
-          .timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) {
-        throw Exception('Server returned ${response.statusCode}');
-      }
-      final body = jsonDecode(response.body) as Map<String, dynamic>;
-      final households = (body['households'] as List<dynamic>? ?? []);
-      if (!mounted) return;
-      setState(() {
-        _hasHousehold = households.isNotEmpty;
-        _loading = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = 'Could not load household information: $error';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator(color: AppColors.primary)),
-      );
-    }
-    if (_hasHousehold) return const MainNavigationScreen();
-    if (_error != null) {
-      return Scaffold(
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(_error!, textAlign: TextAlign.center),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _loadHousehold,
-                  child: const Text('Retry'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-    return HouseholdSetupScreen(onComplete: _loadHousehold);
-  }
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // MAIN NAVIGATION
@@ -188,11 +110,71 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<InventoryStore>().refresh(context.read<AuthState>());
+    });
+  }
+
+  void _openIntake() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => DraggableScrollableSheet(
+        initialChildSize: 0.92,
+        minChildSize: 0.5,
+        maxChildSize: 0.97,
+        expand: false,
+        builder: (_, scrollController) => Container(
+          decoration: BoxDecoration(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(24),
+            ),
+            border: const Border(
+              top: BorderSide(color: AppColors.outline, width: 2),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.textVariant.withAlpha(100),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: IntakePortalView(scrollController: scrollController),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ).whenComplete(() {
+      if (!mounted) return;
+      context.read<InventoryStore>().refresh(context.read<AuthState>());
+    });
+  }
+
   void _openSettings() {
     // Capture both providers before the builder runs in the modal route context
     // (which is outside the main widget tree and cannot access them directly).
     final appSettings = context.read<AppSettings>();
     final authState = context.read<AuthState>();
+    final inventoryStore = context.read<InventoryStore>();
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -201,6 +183,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         providers: [
           ChangeNotifierProvider.value(value: appSettings),
           ChangeNotifierProvider.value(value: authState),
+          ChangeNotifierProvider.value(value: inventoryStore),
         ],
         child: const _SettingsSheet(),
       ),
@@ -216,11 +199,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
     // IndexedStack preserves widget state on tab switch (e.g. IceFloeView
     // retains its loaded inventory list; ConsumeScreen retains form state).
-    const views = [
-      HomeDashboardView(),
-      IceFloeView(),
-      ConsumeScreen(),       // Phase 5 — replaces IntakePortalView in nav
-      PenguinTipsView(),
+    final views = [
+      HomeDashboardView(onAddItem: _openIntake),
+      IceFloeView(onAddItem: _openIntake),
+      const ConsumeScreen(),
+      const HuddleScreen(),
     ];
 
     return Scaffold(
@@ -301,55 +284,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: AppColors.outline, width: 2),
         ),
-        onPressed: () {
-          showModalBottomSheet<void>(
-            context: context,
-            isScrollControlled: true,
-            useSafeArea: true,
-            backgroundColor: Colors.transparent,
-            builder: (_) => DraggableScrollableSheet(
-              initialChildSize: 0.92,
-              minChildSize: 0.5,
-              maxChildSize: 0.97,
-              expand: false,
-              builder: (_, scrollController) => Container(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).scaffoldBackgroundColor,
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(24),
-                  ),
-                  border: const Border(
-                    top: BorderSide(color: AppColors.outline, width: 2),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Drag handle
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Container(
-                          width: 40,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: AppColors.textVariant.withAlpha(100),
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      // IntakePortalView owns the ListView — pass the sheet
-                      // controller directly; do NOT wrap in another scroll view.
-                      child: IntakePortalView(scrollController: scrollController),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
+        onPressed: _openIntake,
         child: const Icon(Icons.add_rounded, size: 30),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
@@ -462,7 +397,8 @@ class _SettingsSheet extends StatelessWidget {
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         border: const Border(top: BorderSide(color: AppColors.outline, width: 2)),
       ),
-      child: Column(
+      child: SingleChildScrollView(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -532,54 +468,8 @@ class _SettingsSheet extends StatelessWidget {
           // ── Account ────────────────────────────────────────────────────
           const Divider(thickness: 1, color: AppColors.outline),
           const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () async {
-                final auth = context.read<AuthState>();
-                try {
-                  final me = await http.get(
-                    Uri.parse('$backendUrl/me'),
-                    headers: auth.authHeaders(),
-                  );
-                  final households = (jsonDecode(me.body) as Map<String, dynamic>)['households'] as List<dynamic>;
-                  if (households.isEmpty) {
-                    throw Exception('Create a household before inviting a roommate.');
-                  }
-                  final householdId = (households.first as Map<String, dynamic>)['household_id'];
-                  final invite = await http.post(
-                    Uri.parse('$backendUrl/households/$householdId/invites'),
-                    headers: auth.authHeaders(json: true),
-                    body: jsonEncode({'expires_in_days': 7}),
-                  );
-                  if (invite.statusCode != 201) {
-                    throw Exception('Could not create an invite code.');
-                  }
-                  final code = (jsonDecode(invite.body) as Map<String, dynamic>)['invite_code'];
-                  if (!context.mounted) return;
-                  await showDialog<void>(
-                    context: context,
-                    builder: (dialogContext) => AlertDialog(
-                      title: const Text('Roommate invite code'),
-                      content: SelectableText(code.toString()),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dialogContext).pop(),
-                          child: const Text('Close'),
-                        ),
-                      ],
-                    ),
-                  );
-                } catch (error) {
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
-                }
-              },
-              icon: const Icon(Icons.group_add, size: 18),
-              label: const Text('Invite a roommate'),
-            ),
-          ),
-          const SizedBox(height: 12),
+          const HouseholdSettingsSection(),
+          const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
@@ -605,6 +495,7 @@ class _SettingsSheet extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
+        ),
       ),
     );
   }
@@ -665,11 +556,17 @@ class _ThemeOption extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class HomeDashboardView extends StatelessWidget {
-  const HomeDashboardView({super.key});
+  const HomeDashboardView({super.key, required this.onAddItem});
+
+  final VoidCallback onAddItem;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final inventory = context.watch<InventoryStore>();
+    final total = inventory.totalCount;
+    final expiring = inventory.expiringCount;
+    final fill = total == 0 ? 0.0 : (total / 40).clamp(0.0, 1.0);
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -708,11 +605,11 @@ class HomeDashboardView extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text('78%', style: GoogleFonts.quicksand(fontSize: 32, fontWeight: FontWeight.bold)),
+                  Text('$total', style: GoogleFonts.quicksand(fontSize: 32, fontWeight: FontWeight.bold)),
                   const SizedBox(width: 8),
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(l10n.statusFull, style: const TextStyle(color: AppColors.textVariant, fontWeight: FontWeight.w600)),
+                    child: Text(l10n.lblTotal, style: const TextStyle(color: AppColors.textVariant, fontWeight: FontWeight.w600)),
                   ),
                 ],
               ),
@@ -726,7 +623,7 @@ class HomeDashboardView extends StatelessWidget {
                 ),
                 alignment: Alignment.centerLeft,
                 child: FractionallySizedBox(
-                  widthFactor: 0.78,
+                  widthFactor: fill == 0 ? 0.02 : fill,
                   child: Container(
                     decoration: const BoxDecoration(
                       color: AppColors.primary,
@@ -751,7 +648,7 @@ class HomeDashboardView extends StatelessWidget {
                   children: [
                     const Icon(Icons.warning_amber_rounded, color: Colors.white, size: 40),
                     const SizedBox(height: 8),
-                    Text('3', style: GoogleFonts.quicksand(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white)),
+                    Text('$expiring', style: GoogleFonts.quicksand(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white)),
                     Text(l10n.lblExpiring, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
                   ],
                 ),
@@ -766,7 +663,7 @@ class HomeDashboardView extends StatelessWidget {
                   children: [
                     const Icon(Icons.inventory_2_outlined, color: Colors.white, size: 40),
                     const SizedBox(height: 8),
-                    Text('42', style: GoogleFonts.quicksand(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white)),
+                    Text('$total', style: GoogleFonts.quicksand(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white)),
                     Text(l10n.lblTotal, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
                   ],
                 ),
@@ -774,6 +671,69 @@ class HomeDashboardView extends StatelessWidget {
             ),
           ],
         ),
+        const SizedBox(height: 16),
+        Text(
+          'In the freezer',
+          style: GoogleFonts.quicksand(fontSize: 20, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        if (inventory.loading && !inventory.loaded)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
+          )
+        else if (inventory.error != null)
+          Text(
+            '${l10n.inventoryLoadError}\n${inventory.error}',
+            style: const TextStyle(color: AppColors.textVariant),
+          )
+        else if (inventory.items.isEmpty)
+          BentoCard(
+            child: Column(
+              children: [
+                Text(
+                  l10n.inventoryEmpty,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: AppColors.textVariant),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: onAddItem,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add freezer item'),
+                ),
+              ],
+            ),
+          )
+        else
+          for (final item in inventory.items.take(6)) ...[
+            BentoCard(
+              child: Row(
+                children: [
+                  const Icon(Icons.kitchen, color: AppColors.outline),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          (item['product_name'] as String?) ?? 'Unknown Item',
+                          style: GoogleFonts.quicksand(fontWeight: FontWeight.w800),
+                        ),
+                        Text(
+                          'Qty: ${item['quantity'] ?? 1}  •  Exp: ${item['expiration_date'] ?? '—'}',
+                          style: const TextStyle(color: AppColors.textVariant, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+        const SizedBox(height: 16),
+        const PlanningCalendarCard(),
         const SizedBox(height: 16),
 
         // ── Pantry Insights entry card (Phase 6 — SQL analytics dashboard) ──
@@ -840,43 +800,83 @@ class HomeDashboardView extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class IceFloeView extends StatefulWidget {
-  const IceFloeView({super.key});
+  const IceFloeView({super.key, required this.onAddItem});
+
+  final VoidCallback onAddItem;
 
   @override
   State<IceFloeView> createState() => _IceFloeViewState();
 }
 
 class _IceFloeViewState extends State<IceFloeView> {
-  late Future<List<dynamic>> _inventoryFuture;
-  bool _started = false;
   ColdStorageFilter _filter = const ColdStorageFilter();
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_started) return;
-    _started = true;
-    _inventoryFuture = _fetchInventory();
+  Future<void> _refresh() {
+    return context.read<InventoryStore>().refresh(context.read<AuthState>());
   }
 
-  Future<List<dynamic>> _fetchInventory() async {
-    if (context.read<AuthState>().isOfflinePreview) {
-      return mockInventoryItems();
+  Future<void> _editItem(Map<String, dynamic> item) async {
+    final nameController = TextEditingController(text: item['product_name'] as String? ?? '');
+    final qtyController = TextEditingController(text: '${item['quantity'] ?? 1}');
+    final expiryController = TextEditingController(text: item['expiration_date'] as String? ?? '');
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Edit item'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameController, decoration: const InputDecoration(labelText: 'Name')),
+            TextField(controller: qtyController, decoration: const InputDecoration(labelText: 'Quantity'), keyboardType: TextInputType.number),
+            TextField(controller: expiryController, decoration: const InputDecoration(labelText: 'Expiration (YYYY-MM-DD)')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () async {
+              try {
+                await context.read<InventoryStore>().deleteItem(
+                      context.read<AuthState>(),
+                      item['item_id'] as int,
+                    );
+                if (dialogContext.mounted) Navigator.pop(dialogContext, false);
+              } catch (error) {
+                if (dialogContext.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+                }
+              }
+            },
+            child: const Text('Remove'),
+          ),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (saved == true) {
+      try {
+        await context.read<InventoryStore>().updateItem(
+              context.read<AuthState>(),
+              itemId: item['item_id'] as int,
+              quantity: int.tryParse(qtyController.text.trim()),
+              productName: nameController.text.trim(),
+              expirationDate: expiryController.text.trim(),
+            );
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+        }
+      }
     }
-    final response = await http
-        .get(Uri.parse('$backendUrl/inventory'), headers: context.read<AuthState>().authHeaders())
-        .timeout(const Duration(seconds: 10));
-
-    if (response.statusCode == 200) {
-      return jsonDecode(response.body) as List<dynamic>;
-    } else {
-      throw Exception('Server returned ${response.statusCode}');
-    }
+    nameController.dispose();
+    qtyController.dispose();
+    expiryController.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final inventory = context.watch<InventoryStore>();
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -898,7 +898,7 @@ class _IceFloeViewState extends State<IceFloeView> {
               children: [
                 IconButton(
                   tooltip: 'Refresh',
-                  onPressed: () => setState(() => _inventoryFuture = _fetchInventory()),
+                  onPressed: _refresh,
                   icon: const Icon(Icons.refresh, color: AppColors.outline),
                 ),
                 ColdStorageFilterButton(
@@ -910,113 +910,111 @@ class _IceFloeViewState extends State<IceFloeView> {
           ],
         ),
         const SizedBox(height: 24),
-        FutureBuilder<List<dynamic>>(
-          future: _inventoryFuture,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Padding(
-                padding: EdgeInsets.only(top: 48),
-                child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
-              );
-            }
-            if (snapshot.hasError) {
-              return Padding(
-                padding: const EdgeInsets.only(top: 32),
-                child: Center(
-                  child: Text(
-                    '${l10n.inventoryLoadError}\n${snapshot.error}',
-                    style: const TextStyle(color: AppColors.textVariant, fontSize: 15),
-                    textAlign: TextAlign.center,
+        if (inventory.loading && !inventory.loaded)
+          const Padding(
+            padding: EdgeInsets.only(top: 48),
+            child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
+          )
+        else if (inventory.error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 32),
+            child: Center(
+              child: Text(
+                '${l10n.inventoryLoadError}\n${inventory.error}',
+                style: const TextStyle(color: AppColors.textVariant, fontSize: 15),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          )
+        else
+          Builder(
+            builder: (context) {
+              final all = inventory.items;
+              final items = all.where((raw) => itemMatchesColdFilter(raw, _filter)).toList();
+              if (all.isNotEmpty && items.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.only(top: 48),
+                  child: Center(
+                    child: Text(
+                      'Nothing matches this filter.',
+                      style: TextStyle(color: AppColors.textVariant, fontWeight: FontWeight.w600),
+                    ),
                   ),
-                ),
-              );
-            }
-            final all = snapshot.data ?? [];
-            final items = all.where((raw) {
-              return itemMatchesColdFilter(
-                Map<String, dynamic>.from(raw as Map),
-                _filter,
-              );
-            }).toList();
-            if (all.isNotEmpty && items.isEmpty) {
-              return const Padding(
-                padding: EdgeInsets.only(top: 48),
-                child: Center(
-                  child: Text(
-                    'Nothing matches this filter.',
-                    style: TextStyle(color: AppColors.textVariant, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              );
-            }
-            if (items.isEmpty) {
-              return Padding(
-                padding: const EdgeInsets.only(top: 48),
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Penguin empty-state illustration
-                      Container(
-                        width: 80,
-                        height: 80,
-                        decoration: BoxDecoration(
-                          color: AppColors.outline,
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: AppColors.primary, width: 2.5),
-                        ),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Positioned(
-                              bottom: 14,
-                              child: Container(
-                                width: 34,
-                                height: 34,
-                                decoration: const BoxDecoration(
-                                  color: Colors.white,
-                                  shape: BoxShape.circle,
+                );
+              }
+              if (items.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.only(top: 48),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 80,
+                          height: 80,
+                          decoration: BoxDecoration(
+                            color: AppColors.outline,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: AppColors.primary, width: 2.5),
+                          ),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Positioned(
+                                bottom: 14,
+                                child: Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: const BoxDecoration(
+                                    color: Colors.white,
+                                    shape: BoxShape.circle,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Positioned(
-                              top: 16,
-                              child: Container(
-                                width: 10,
-                                height: 10,
-                                decoration: BoxDecoration(
-                                  color: AppColors.orange,
-                                  shape: BoxShape.circle,
+                              Positioned(
+                                top: 16,
+                                child: Container(
+                                  width: 10,
+                                  height: 10,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.orange,
+                                    shape: BoxShape.circle,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        l10n.inventoryEmpty,
-                        style: const TextStyle(
-                          color: AppColors.textVariant,
-                          fontSize: 15,
+                        const SizedBox(height: 16),
+                        Text(
+                          l10n.inventoryEmpty,
+                          style: const TextStyle(
+                            color: AppColors.textVariant,
+                            fontSize: 15,
+                          ),
+                          textAlign: TextAlign.center,
                         ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: widget.onAddItem,
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add freezer item'),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              );
-            }
-            return Column(
-              children: [
-                for (int i = 0; i < items.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 16),
-                  _buildInventoryItem(context, items[i] as Map<String, dynamic>),
+                );
+              }
+              return Column(
+                children: [
+                  for (int i = 0; i < items.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 16),
+                    _buildInventoryItem(context, items[i]),
+                  ],
                 ],
-              ],
-            );
-          },
-        ),
+              );
+            },
+          ),
       ],
     );
   }
@@ -1052,7 +1050,9 @@ class _IceFloeViewState extends State<IceFloeView> {
       badgeLabel = l10n.insightsSafe.toUpperCase();
     }
 
-    return BentoCard(
+    return GestureDetector(
+      onTap: () => _editItem(item),
+      child: BentoCard(
       child: Row(
         children: [
           Container(
@@ -1095,6 +1095,7 @@ class _IceFloeViewState extends State<IceFloeView> {
           ),
         ],
       ),
+    ),
     );
   }
 }
@@ -1185,6 +1186,44 @@ class _IntakePortalViewState extends State<IntakePortalView> {
     return defaults['unit_id'] as int;
   }
 
+  Future<void> _scanBarcode() async {
+    final scanned = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const BarcodeScannerScreen()),
+    );
+    if (scanned == null || scanned.isEmpty || !mounted) return;
+    setState(() => _upcController.text = scanned);
+    await _lookupBarcode(scanned);
+  }
+
+  Future<void> _lookupBarcode(String upc) async {
+    if (context.read<AuthState>().isOfflinePreview) {
+      _showSnackBar('Offline preview — barcode lookup will work when the backend is connected.');
+      return;
+    }
+    setState(() => _isLoading = true);
+    try {
+      final response = await http
+          .get(
+            Uri.parse('$backendUrl/inventory/barcode/$upc'),
+            headers: context.read<AuthState>().authHeaders(),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final name = (data['product_name'] as String?) ?? 'Item';
+        _showSnackBar('Found: $name. Tap Add to Freezer to save it.');
+      } else {
+        final body = jsonDecode(response.body) as Map<String, dynamic>?;
+        final detail = body?['detail']?.toString() ?? 'Unknown error';
+        _showSnackBar('Lookup ${response.statusCode}: $detail', isError: true);
+      }
+    } catch (_) {
+      _showSnackBar('Could not look up that barcode. You can still add it.', isError: true);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
   Future<void> _submitBarcode() async {
     final upc = _upcController.text.trim();
     if (upc.isEmpty) {
@@ -1206,6 +1245,9 @@ class _IntakePortalViewState extends State<IntakePortalView> {
         final name = (data['product_name'] as String?) ?? 'Item';
         _showSnackBar('Added: $name');
         _upcController.clear();
+        if (mounted) {
+          await context.read<InventoryStore>().refresh(context.read<AuthState>());
+        }
       } else {
         final body = jsonDecode(response.body) as Map<String, dynamic>?;
         final detail = body?['detail']?.toString() ?? 'Unknown error';
@@ -1247,6 +1289,9 @@ class _IntakePortalViewState extends State<IntakePortalView> {
         final name = (data['product_name'] as String?) ?? 'Item';
         _showSnackBar('Scanned: $name');
         setState(() => _pickedImageName = null);
+        if (mounted) {
+          await context.read<InventoryStore>().refresh(context.read<AuthState>());
+        }
       } else {
         final body = jsonDecode(response.body) as Map<String, dynamic>?;
         final detail = body?['detail']?.toString() ?? 'Unknown error';
@@ -1295,6 +1340,9 @@ class _IntakePortalViewState extends State<IntakePortalView> {
       _nameController.clear();
       _qtyController.text = '1';
       _zoneController.clear();
+      if (mounted) {
+        await context.read<InventoryStore>().refresh(context.read<AuthState>());
+      }
     } catch (error) {
       _showSnackBar('Could not add item: $error', isError: true);
     } finally {
@@ -1388,11 +1436,40 @@ class _IntakePortalViewState extends State<IntakePortalView> {
 
   List<Widget> _buildBarcodeForm(AppLocalizations l10n) {
     return [
-      Text(l10n.formName, style: const TextStyle(fontWeight: FontWeight.bold)),
+      const Text('UPC Barcode', style: TextStyle(fontWeight: FontWeight.bold)),
       const SizedBox(height: 4),
-      const Text('Enter the product UPC barcode number below.', style: TextStyle(color: AppColors.textVariant, fontSize: 13)),
-      const SizedBox(height: 8),
+      const Text(
+        'Scan the product barcode with the camera, or type the UPC if the camera is unavailable.',
+        style: TextStyle(color: AppColors.textVariant, fontSize: 13),
+      ),
+      const SizedBox(height: 12),
+      SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          onPressed: _isLoading ? null : _scanBarcode,
+          icon: const Icon(Icons.photo_camera_outlined),
+          label: const Text('Scan with camera'),
+        ),
+      ),
+      const SizedBox(height: 12),
       _buildTextField('e.g., 012345678905', controller: _upcController, keyboardType: TextInputType.number),
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          onPressed: _isLoading
+              ? null
+              : () {
+                  final upc = _upcController.text.trim();
+                  if (upc.isEmpty) {
+                    _showSnackBar('Please enter a UPC barcode number.', isError: true);
+                    return;
+                  }
+                  _lookupBarcode(upc);
+                },
+          child: const Text('Look up UPC'),
+        ),
+      ),
     ];
   }
 
@@ -1525,64 +1602,3 @@ class _IntakePortalViewState extends State<IntakePortalView> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// PenguinTipsView
-// ---------------------------------------------------------------------------
-
-class PenguinTipsView extends StatelessWidget {
-  const PenguinTipsView({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        BentoCard(
-          backgroundColor: AppColors.surfaceLowest,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  border: Border.all(color: AppColors.outline, width: 2),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(l10n.tipsSpotlight, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.primary)),
-              ),
-              const SizedBox(height: 16),
-              Text(l10n.tipsTitle1, style: GoogleFonts.quicksand(fontSize: 24, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Text(l10n.tipsBody1, style: const TextStyle(fontSize: 16, color: AppColors.textVariant)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        BentoCard(
-          backgroundColor: AppColors.primary,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceLowest,
-                  border: Border.all(color: AppColors.outline, width: 2),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.eco, color: AppColors.primary),
-              ),
-              const SizedBox(height: 16),
-              Text(l10n.tipsTitle2, style: GoogleFonts.quicksand(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white)),
-              const SizedBox(height: 8),
-              Text(l10n.tipsBody2, style: const TextStyle(color: Colors.white)),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}

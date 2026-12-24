@@ -60,6 +60,39 @@ class FoodItemResponse(FoodItemBase):
 # Feature 1.1 — Barcode Ingestion schemas
 # ---------------------------------------------------------------------------
 
+class BarcodeLookupResponse(BaseModel):
+    """Catalog lookup result used to prefill barcode intake before inventory write."""
+
+    upc: str = Field(
+        ...,
+        description="UPC barcode string that was resolved",
+        json_schema_extra={"example": "012345678912"},
+    )
+    product_name: str = Field(
+        ...,
+        description="Product name from barcode_master or Open Food Facts",
+        json_schema_extra={"example": "Organic Whole Milk"},
+    )
+    brand: Optional[str] = Field(
+        None,
+        description="Brand name when the catalog provides one",
+        json_schema_extra={"example": "Horizon Organic"},
+    )
+    default_shelf_life: Optional[int] = Field(
+        None,
+        description="Suggested shelf life in days when known",
+        json_schema_extra={"example": 14},
+    )
+    cached: bool = Field(
+        ...,
+        description="True when the product was already stored in barcode_master",
+        json_schema_extra={"example": True},
+    )
+
+    class Config:
+        from_attributes = True
+
+
 class BarcodeIngestionResponse(BaseModel):
     """
     Outbound contract returned by POST /api/v1/inventory/barcode/{upc}.

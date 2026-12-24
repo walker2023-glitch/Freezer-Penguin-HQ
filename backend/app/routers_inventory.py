@@ -32,10 +32,11 @@ from sqlalchemy.orm import Session
 
 from app.auth_tokens import get_current_user
 from app.database import get_db
-from app.household_access import get_current_household
-from app.models import DBBarcodeMaster, DBCategory, DBHousehold, DBInventoryItem, DBUser
+from app.household_access import InventoryScope, get_inventory_scope, inventory_scope_clause
+from app.models import DBBarcodeMaster, DBCategory, DBInventoryItem, DBUser
 from app.schemas import (
     BarcodeIngestionResponse,
+    BarcodeLookupResponse,
     InventoryItemResponse,
     InventoryItemUpdate,
     InventoryUseRequest,
@@ -65,23 +66,23 @@ def _inventory_response(item: DBInventoryItem, catalog: Optional[DBBarcodeMaster
     )
 
 
-def _get_household_item(
+def _get_scoped_item(
     db: Session,
-    household_id: int,
+    scope: InventoryScope,
     item_id: int,
 ) -> DBInventoryItem:
     item = (
         db.query(DBInventoryItem)
         .filter(
             DBInventoryItem.item_id == item_id,
-            DBInventoryItem.household_id == household_id,
+            inventory_scope_clause(scope),
         )
         .first()
     )
     if item is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Inventory item not found in the active household.",
+            detail="Inventory item not found.",
         )
     return item
 
@@ -90,16 +91,16 @@ def _get_household_item(
     "/",
     response_model=InventoryItemResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Add a manual item to the active household inventory",
+    summary="Add a manual item to the active inventory",
 )
 def create_manual_item(
     payload: ManualInventoryCreate,
     current_user: DBUser = Depends(get_current_user),
-    current_household: DBHousehold = Depends(get_current_household),
+    scope: InventoryScope = Depends(get_inventory_scope),
     db: Session = Depends(get_db),
 ) -> InventoryItemResponse:
     item = DBInventoryItem(
-        household_id=current_household.household_id,
+        household_id=scope.household_id,
         product_name=payload.product_name,
         user_id=current_user.user_id,
         quantity=payload.quantity,
@@ -116,8 +117,9 @@ def create_manual_item(
     except Exception as exc:
         db.rollback()
         logger.error(
-            "Manual inventory insert failed — household_id=%s error=%s",
-            current_household.household_id,
+            "Manual inventory insert failed — household_id=%s user_id=%s error=%s",
+            scope.household_id,
+            current_user.user_id,
             exc,
         )
         raise HTTPException(
@@ -126,7 +128,7 @@ def create_manual_item(
         )
     logger.info(
         "Manual inventory item created — household_id=%s item_id=%s user_id=%s",
-        current_household.household_id,
+        scope.household_id,
         item.item_id,
         current_user.user_id,
     )
@@ -137,15 +139,15 @@ def create_manual_item(
     "/{item_id}",
     response_model=InventoryItemResponse,
     status_code=status.HTTP_200_OK,
-    summary="Update a household inventory item",
+    summary="Update an inventory item",
 )
 def update_inventory_item(
     item_id: int,
     payload: InventoryItemUpdate,
-    current_household: DBHousehold = Depends(get_current_household),
+    scope: InventoryScope = Depends(get_inventory_scope),
     db: Session = Depends(get_db),
 ) -> InventoryItemResponse:
-    item = _get_household_item(db, current_household.household_id, item_id)
+    item = _get_scoped_item(db, scope, item_id)
     if item.is_consumed:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -175,19 +177,19 @@ def update_inventory_item(
     "/{item_id}/use",
     response_model=InventoryItemResponse,
     status_code=status.HTTP_200_OK,
-    summary="Consume units from a household inventory item",
+    summary="Consume units from an inventory item",
 )
 def use_inventory_item(
     item_id: int,
     payload: InventoryUseRequest,
-    current_household: DBHousehold = Depends(get_current_household),
+    scope: InventoryScope = Depends(get_inventory_scope),
     db: Session = Depends(get_db),
 ) -> InventoryItemResponse:
     item = (
         db.query(DBInventoryItem)
         .filter(
             DBInventoryItem.item_id == item_id,
-            DBInventoryItem.household_id == current_household.household_id,
+            inventory_scope_clause(scope),
         )
         .with_for_update()
         .first()
@@ -195,7 +197,7 @@ def use_inventory_item(
     if item is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Inventory item not found in the active household.",
+            detail="Inventory item not found.",
         )
     available = item.quantity or 0
     if item.is_consumed or payload.quantity > available:
@@ -222,14 +224,14 @@ def use_inventory_item(
 @router.delete(
     "/{item_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Remove an inventory item from the active household",
+    summary="Remove an inventory item from the active inventory",
 )
 def delete_inventory_item(
     item_id: int,
-    current_household: DBHousehold = Depends(get_current_household),
+    scope: InventoryScope = Depends(get_inventory_scope),
     db: Session = Depends(get_db),
 ) -> None:
-    item = _get_household_item(db, current_household.household_id, item_id)
+    item = _get_scoped_item(db, scope, item_id)
     try:
         db.delete(item)
         db.commit()
@@ -240,6 +242,79 @@ def delete_inventory_item(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Could not delete inventory item. Transaction rolled back.",
         )
+
+
+@router.get(
+    "/barcode/{upc}",
+    response_model=BarcodeLookupResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Look up a UPC in the barcode catalog without writing inventory",
+)
+async def lookup_barcode_item(
+    upc: str,
+    current_user: DBUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BarcodeLookupResponse:
+    logger.info(
+        "Barcode catalog lookup — UPC=%s user_id=%s",
+        upc,
+        current_user.user_id,
+    )
+    cached_product = (
+        db.query(DBBarcodeMaster).filter(DBBarcodeMaster.UPC == upc).first()
+    )
+    if cached_product:
+        return BarcodeLookupResponse(
+            upc=upc,
+            product_name=cached_product.product_name,
+            brand=cached_product.brand,
+            default_shelf_life=cached_product.default_shelf_life,
+            cached=True,
+        )
+
+    off_product = await fetch_product_from_off(upc)
+    safe_product_name: str = (off_product.product_name or "Unknown Product")[:100]
+    safe_brand: Optional[str] = off_product.brand[:100] if off_product.brand else None
+    resolved_category_id: int = _DEFAULT_CATEGORY_ID
+    category_row = (
+        db.query(DBCategory)
+        .filter(DBCategory.category_id == _DEFAULT_CATEGORY_ID)
+        .first()
+    )
+    if category_row is None:
+        first_available = db.query(DBCategory).order_by(DBCategory.category_id).first()
+        if first_available is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Categories reference table is empty. Cannot insert barcode_master row.",
+            )
+        resolved_category_id = first_available.category_id
+
+    new_catalog_entry = DBBarcodeMaster(
+        UPC=upc,
+        product_name=safe_product_name,
+        brand=safe_brand,
+        default_shelf_life=off_product.default_shelf_life,
+        category_id=resolved_category_id,
+    )
+    try:
+        db.add(new_catalog_entry)
+        db.commit()
+        db.refresh(new_catalog_entry)
+    except Exception as exc:
+        db.rollback()
+        logger.error("barcode_master INSERT failed during lookup for UPC=%s: %s", upc, exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to persist product catalog entry. Transaction rolled back.",
+        )
+    return BarcodeLookupResponse(
+        upc=upc,
+        product_name=new_catalog_entry.product_name,
+        brand=new_catalog_entry.brand,
+        default_shelf_life=new_catalog_entry.default_shelf_life,
+        cached=False,
+    )
 
 
 @router.post(
@@ -258,7 +333,7 @@ async def ingest_barcode_item(
     upc: str,
     location_id: int = Query(..., description="FK to storage_locations.location_id"),
     current_user: DBUser = Depends(get_current_user),
-    current_household: DBHousehold = Depends(get_current_household),
+    scope: InventoryScope = Depends(get_inventory_scope),
     unit_id: int = Query(..., description="FK to Units.unit_id"),
     expiration_date: Optional[date] = Query(
         None,
@@ -424,7 +499,7 @@ async def ingest_barcode_item(
     existing_item: Optional[DBInventoryItem] = (
         db.query(DBInventoryItem)
         .filter(
-            DBInventoryItem.user_id == current_user.user_id,
+            inventory_scope_clause(scope),
             DBInventoryItem.UPC == upc,
             DBInventoryItem.location_id == location_id,
         )
@@ -478,7 +553,7 @@ async def ingest_barcode_item(
     # New item path — first scan of this UPC at this location for this user
     # ------------------------------------------------------------------
     new_item = DBInventoryItem(
-        household_id=current_household.household_id,
+        household_id=scope.household_id,
         product_name=product_name,
         user_id=current_user.user_id,
         quantity=1,
@@ -538,7 +613,7 @@ async def ingest_barcode_item(
 )
 def get_user_inventory(
     current_user: DBUser = Depends(get_current_user),
-    current_household: DBHousehold = Depends(get_current_household),
+    scope: InventoryScope = Depends(get_inventory_scope),
     db: Session = Depends(get_db),
 ) -> list[InventoryItemResponse]:
     """
@@ -557,7 +632,7 @@ def get_user_inventory(
         db.query(DBInventoryItem, DBBarcodeMaster)
         .outerjoin(DBBarcodeMaster, DBInventoryItem.UPC == DBBarcodeMaster.UPC)
         .filter(
-            DBInventoryItem.household_id == current_household.household_id,
+            inventory_scope_clause(scope),
             or_(
                 DBInventoryItem.is_consumed.is_(False),
                 DBInventoryItem.is_consumed.is_(None),

@@ -9,10 +9,12 @@ from sqlalchemy.orm import Session
 from app.auth_tokens import get_current_user
 from app.database import get_db
 from app.household_access import (
-    get_current_household,
+    attach_personal_inventory_to_household,
+    get_inventory_scope,
     hash_invite_code,
     require_active_membership,
     utc_now,
+    InventoryScope,
 )
 from app.models import (
     DBHousehold,
@@ -60,6 +62,40 @@ def ensure_household_defaults(db: Session, household_id: int) -> tuple[DBStorage
         db.add(unit)
         db.flush()
     return location, unit
+
+
+def ensure_personal_defaults(db: Session, user_id: int) -> tuple[DBStorageLocation, DBUnit]:
+    """Create the Kitchen location and count unit a solo user needs."""
+    location = (
+        db.query(DBStorageLocation)
+        .filter(
+            DBStorageLocation.user_id == user_id,
+            DBStorageLocation.household_id.is_(None),
+            DBStorageLocation.location_name == _DEFAULT_LOCATION_NAME,
+        )
+        .first()
+    )
+    if location is None:
+        location = DBStorageLocation(
+            location_name=_DEFAULT_LOCATION_NAME,
+            household_id=None,
+            user_id=user_id,
+        )
+        db.add(location)
+        db.flush()
+
+    unit = db.query(DBUnit).filter(DBUnit.unit_name == _DEFAULT_UNIT_NAME).first()
+    if unit is None:
+        unit = DBUnit(unit_name=_DEFAULT_UNIT_NAME)
+        db.add(unit)
+        db.flush()
+    return location, unit
+
+
+def ensure_scope_defaults(db: Session, scope: InventoryScope) -> tuple[DBStorageLocation, DBUnit]:
+    if scope.household_id is not None:
+        return ensure_household_defaults(db, scope.household_id)
+    return ensure_personal_defaults(db, scope.user_id)
 
 
 router = APIRouter(tags=["Households"])
@@ -116,6 +152,7 @@ def create_household(
         )
         db.add(membership)
         ensure_household_defaults(db, household.household_id)
+        attach_personal_inventory_to_household(db, current_user.user_id, household.household_id)
         db.commit()
         db.refresh(household)
     except Exception as exc:
@@ -129,11 +166,11 @@ def create_household(
 
 @router.get("/households/defaults", response_model=HouseholdDefaultsResponse)
 def household_defaults(
-    current_household: DBHousehold = Depends(get_current_household),
+    scope: InventoryScope = Depends(get_inventory_scope),
     db: Session = Depends(get_db),
 ) -> HouseholdDefaultsResponse:
     try:
-        location, unit = ensure_household_defaults(db, current_household.household_id)
+        location, unit = ensure_scope_defaults(db, scope)
         db.commit()
         db.refresh(location)
         db.refresh(unit)
@@ -141,10 +178,10 @@ def household_defaults(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Could not prepare household defaults: {exc}",
+            detail=f"Could not prepare inventory defaults: {exc}",
         ) from exc
     return HouseholdDefaultsResponse(
-        household_id=current_household.household_id,
+        household_id=scope.household_id,
         location_id=location.location_id,
         location_name=location.location_name or _DEFAULT_LOCATION_NAME,
         unit_id=unit.unit_id,
@@ -246,6 +283,7 @@ def accept_invite(
         membership = existing
     invite.accepted_at = utc_now()
     invite.accepted_by = current_user.user_id
+    attach_personal_inventory_to_household(db, current_user.user_id, invite.household_id)
     try:
         db.commit()
         db.refresh(membership)

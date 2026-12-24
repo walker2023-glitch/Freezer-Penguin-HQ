@@ -22,6 +22,7 @@ import '../l10n/app_localizations.dart';
 import '../offline/mock_data.dart';
 import '../state/app_settings.dart';
 import '../state/auth_state.dart';
+import '../state/inventory_store.dart';
 import '../widgets/bento_card.dart';
 
 class ConsumeScreen extends StatefulWidget {
@@ -134,6 +135,9 @@ class _ConsumeScreenState extends State<ConsumeScreen> {
         _selectedItem = null;
         _inventoryFuture = _fetchInventory();
       });
+      try {
+        await context.read<InventoryStore>().refresh(context.read<AuthState>());
+      } catch (_) {}
     } catch (error) {
       if (mounted) _showSnackBar('Could not update inventory: $error', isError: true);
     } finally {
